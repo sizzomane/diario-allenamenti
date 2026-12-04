@@ -211,8 +211,9 @@ const kg=x=>String(Math.round(x*10)/10).replace(".",",");
 const clone=o=>JSON.parse(JSON.stringify(o));
 
 /* ---------- schede di partenza (dalle tue schermate) ---------- */
-const META0={s1:{name:"Sessione 1",color:"#ff3b30",icon:"1"},s2:{name:"Sessione 2",color:"#5856d6",icon:"2"},diti:{name:"Diti",color:"#34c759",icon:"✋",fb:true}};
-const DEF={
+const META0={s1:{name:"Sessione 1",color:"#ff3b30",icon:"1"},s2:{name:"Sessione 2",color:"#5856d6",icon:"2"},s3:{name:"Sessione 3 Gambe",color:"#00c7be",icon:"3"},diti:{name:"Diti",color:"#34c759",icon:"✋",fb:true}};
+/* schede originali (novembre 2026): servono solo per convertire i dati della prima versione dell'app */
+const DEF_V1={
  s1:{rounds:4,ex:[
   {id:"pullz",name:"Pull-up zavorrati",u:"rip",t:6,load:5,bw:true,rest:60},
   {id:"pushr1",name:"Push-up piedi rialzati",u:"rip",t:12,load:0,bw:false,rest:45},
@@ -232,6 +233,24 @@ const DEF={
   {id:"hc",name:"Half crimp",u:"s",t:7,load:0,bw:true,rest:75},
   {id:"of",name:"Open fingers",u:"s",t:7,load:0,bw:true,rest:75}]}
 };
+/* schede attuali (dicembre 2026) */
+const DEF={
+ s1:DEF_V1.s1,
+ s2:{rounds:4,ex:[
+  {id:"pull",name:"Pull-up",u:"rip",t:8,load:0,bw:true,rest:45},
+  {id:"pushr2",name:"Push-up piedi rialzati",u:"rip",t:12,load:10,bw:false,rest:30},
+  {id:"dip",name:"Dip",u:"rip",t:7,load:0,bw:true,rest:30},
+  {id:"plank",name:"Plank",u:"s",t:45,load:0,bw:false,rest:30},
+  {id:"lsit2",name:"L-sit",u:"rip",t:10,load:0,bw:false,rest:90}]},
+ s3:{rounds:4,ex:[
+  {id:"bss",name:"Bulgarian split squat (per gamba)",u:"rip",t:8,load:10,bw:false,rest:60},
+  {id:"rdl1",name:"Stacco rumeno su una gamba (per gamba)",u:"rip",t:10,load:10,bw:false,rest:60},
+  {id:"goblet",name:"Goblet squat con fermo di 3 s",u:"rip",t:12,load:10,bw:false,rest:45},
+  {id:"ponte1",name:"Ponte gluteo su una gamba (per gamba)",u:"rip",t:12,load:10,bw:false,rest:45},
+  {id:"calf",name:"Calf raise su una gamba, su un gradino (per gamba)",u:"rip",t:15,load:0,bw:false,rest:30},
+  {id:"cossack",name:"Cossack squat (per lato)",u:"rip",t:6,load:0,bw:false,rest:60}]},
+ diti:DEF_V1.diti
+};
 const KEYS0=Object.keys(META0);
 
 /* ---------- dati ---------- */
@@ -243,8 +262,9 @@ function migrate(raw){
  const out={v:2,protos:initProtos(),sessions:[],draft:null};
  if(raw&&Array.isArray(raw.sessions)){
   for(const k of KEYS0)out.protos[k][0].date=raw.sessions.filter(s=>s.tpl==k).map(s=>s.date).sort()[0]||today();
-  for(const s of raw.sessions){if(!META0[s.tpl]||!s.d)continue;
-   const p=DEF[s.tpl],d={};
+  for(const k of ["s1","s2"])if(raw.sessions.some(s=>s.tpl==k))out.protos[k]=[{ver:1,date:out.protos[k][0].date,note:"Scheda iniziale",rounds:DEF_V1[k].rounds,ex:clone(DEF_V1[k].ex)}];
+  for(const s of raw.sessions){if(!DEF_V1[s.tpl]||!s.d)continue;
+   const p=DEF_V1[s.tpl],d={};
    for(const e of p.ex){const old=s.d[e.id]||s.d[e.id.replace(/[12]$/,"")];if(!old)continue;
     d[e.id]={load:old.load||0,rpe:old.rpe||0,v:(old.v||[]).map(x=>e.u=="s"&&!META0[s.tpl].fb?(+x>=e.t?1:0):num(x))}}
    out.sessions.push({id:s.id,date:s.date,tpl:s.tpl,ver:1,rounds:p.rounds,ex:clone(p.ex),bw:s.bw||"",edge:"",note:s.note||"",d})}
@@ -259,7 +279,37 @@ const keys=()=>Object.keys(META).filter(k=>S.protos[k]);
 const active=()=>keys().filter(k=>!META[k].archived);
 /* tacca per esercizio: le sessioni vecchie con tacca unica la passano a ogni esercizio */
 for(const x of S.sessions)if(x.edge&&META[x.tpl]&&META[x.tpl].fb)for(const id in x.d)if(x.d[id].edge==null)x.d[id].edge=x.edge;
-const persist=()=>{try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){toast("Memoria piena o non disponibile")}};
+let noPersist=false;   /* durante un ripristino non riscrivere i dati vecchi in memoria */
+const persist=()=>{if(noPersist)return;try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){toast("Memoria piena o non disponibile")}};
+
+/* ---------- aggiornamento schede di dicembre 2026 (una sola volta) ----------
+   Aggiunge Sessione 3 Gambe; sostituisce Sessione 2 e cancella le sue sessioni, dopo conferma
+   e dopo aver salvato sul telefono una copia di sicurezza dei dati precedenti.
+   Sessione 1, Diti e le schede create a mano restano come sono. */
+const MIG="schede-2026-12",COPY="diario-copia-2026-12";
+S.done=S.done||{};
+if(!S.done[MIG]){
+ let before=null;try{before=localStorage.getItem(LS)}catch(e){}
+ if(!META.s3&&!S.protos.s3){META.s3=clone(META0.s3);S.protos.s3=[{ver:1,date:today(),note:"Scheda iniziale",rounds:DEF.s3.rounds,ex:clone(DEF.s3.ex)}];
+  /* Sessione 3 subito dopo Sessione 2 */
+  for(const k of Object.keys(META))if(!["s1","s2","s3"].includes(k)){const v=META[k];delete META[k];META[k]=v}}
+ const p2=S.protos.s2&&S.protos.s2[S.protos.s2.length-1];
+ const same=!p2||JSON.stringify({r:p2.rounds,ex:p2.ex})==JSON.stringify({r:DEF.s2.rounds,ex:DEF.s2.ex});
+ let ok=true;
+ if(!same){
+  const n=S.sessions.filter(x=>x.tpl=="s2").length;
+  if(n)ok=confirm(`Aggiornamento delle schede\n\n• Sessione 2 cambia: escono Squat zavorrati e Ponte gluteo.\n• Verranno cancellate ${n} session${n==1?"e":"i"} di Sessione 2.\n• Arriva Sessione 3 Gambe.\n• Sessione 1, Diti e le tue altre schede restano.\n\nPrima viene salvata sul telefono una copia di sicurezza (recuperabile da Storico → Dati).\n\nProcedere? Con Annulla puoi esportare prima un backup: te lo richiedo alla prossima apertura.`);
+  if(ok){
+   if(before){try{const c=JSON.parse(before);c.done=Object.assign(c.done||{},{[MIG]:1});localStorage.setItem(COPY,JSON.stringify(c))}catch(e){}}
+   S.sessions=S.sessions.filter(x=>x.tpl!="s2");
+   S.protos.s2=[{ver:1,date:today(),note:"Scheda aggiornata (dicembre 2026)",rounds:DEF.s2.rounds,ex:clone(DEF.s2.ex)}];
+   if(S.draft&&S.draft.tpl=="s2")S.draft=null;
+  }
+ }
+ if(ok)S.done[MIG]=1;
+ try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){}
+}
+let hasCopy=false;try{hasCopy=!!localStorage.getItem(COPY)}catch(e){}
 persist();
 
 const cur=k=>S.protos[k][S.protos[k].length-1];
@@ -400,6 +450,7 @@ function storico(){
   <button class="row" id="b-copy"><span class="grow" style="color:var(--tint)">Copia backup</span></button>
   <button class="row" id="b-export"><span class="grow" style="color:var(--tint)">Esporta file di backup</span></button>
   <button class="row" id="b-csv"><span class="grow" style="color:var(--tint)">Esporta CSV per Excel o Fogli</span></button>
+${hasCopy?`<button class="row" id="b-restore"><span class="grow" style="color:var(--tint)">Ripristina i dati di prima dell'aggiornamento</span></button>`:""}
   <label class="row" style="cursor:pointer"><span class="grow" style="color:var(--tint)">Importa backup</span><input type="file" id="b-import" accept=".json,application/json" class="hidden"></label></div>
  
  <p class="ftr">I dati restano su questo telefono. ${S.lastBackup?"Ultimo backup: "+esc(fmt(dstr(new Date(S.lastBackup))))+".":"Nessun backup ancora."} Ti ricordo di farlo ogni 7 giorni se hai sessioni nuove.</p>
@@ -713,6 +764,8 @@ app.addEventListener("click",ev=>{
  else if(b.id=="b-copy"){navigator.clipboard.writeText(JSON.stringify(S)).then(()=>{toast("Backup copiato");S.lastBackup=Date.now();persist()},()=>toast("Copia non riuscita"))}
  else if(b.id=="b-export"||b.id=="bk-now")exportJSON();
  else if(D.bar)setBar(D.bar=="reset"?null:+D.bar);
+ else if(b.id=="b-restore"){if(!confirm("Ripristinare i dati com'erano prima dell'aggiornamento delle schede di dicembre? Le sessioni registrate dopo l'aggiornamento andranno perse."))return;
+  try{localStorage.setItem(LS,localStorage.getItem(COPY));localStorage.removeItem(COPY)}catch(e){toast("Ripristino non riuscito");return}noPersist=true;location.reload()}
  else if(b.id=="bk-later"){S.backupSnooze=Date.now()+2*DAY;persist();home()}
  else if(D.ptpl){ptpl=D.ptpl;pex=null;pmode="perf";stopRO();progressi()}
  else if(D.pex){pex=D.pex;stopRO();progressi()}
@@ -786,7 +839,7 @@ window.addEventListener("hashchange",route);
    né innerHeight né env(safe-area-inset-bottom) sono affidabili su iOS 26/27. */
 /* Distanza del fondo della barra dal fondo dello schermo, regolabile da Storico → Aspetto */
 const BAR_DEF=60;
-const VERSION="27.11 · 12";
+const VERSION="04.12 · 13";
 let barOff=BAR_DEF;try{const v=parseInt(localStorage.getItem("diario-barra"),10);if(isFinite(v))barOff=v}catch(e){}
 function placeBar(){
  const nav=document.getElementById("tabbar");
