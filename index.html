@@ -211,7 +211,7 @@ const kg=x=>String(Math.round(x*10)/10).replace(".",",");
 const clone=o=>JSON.parse(JSON.stringify(o));
 
 /* ---------- schede di partenza (dalle tue schermate) ---------- */
-const META0={s1:{name:"Sessione 1",color:"#ff3b30",icon:"1"},s2:{name:"Sessione 2",color:"#5856d6",icon:"2"},s3:{name:"Sessione 3 Gambe",color:"#00c7be",icon:"3"},diti:{name:"Diti",color:"#34c759",icon:"✋",fb:true}};
+const META0={s1:{name:"Sessione 1",color:"#ff3b30",icon:"1",desc:"Trazioni, spinta e core"},s2:{name:"Sessione 2",color:"#5856d6",icon:"2",desc:"Trazioni, dip e core"},s3:{name:"Sessione 3 Gambe",color:"#00c7be",icon:"3",desc:"Gambe, una alla volta"},diti:{name:"Diti",color:"#34c759",icon:"✋",fb:true,desc:"Fingerboard: half crimp e open fingers"}};
 /* schede originali (novembre 2026): servono solo per convertire i dati della prima versione dell'app */
 const DEF_V1={
  s1:{rounds:4,ex:[
@@ -275,6 +275,8 @@ try{S=migrate(JSON.parse(localStorage.getItem(LS)))}catch(e){S=migrate(null)}
 /* schede: nomi, colori e tipo stanno nei dati, così se ne possono creare di nuove */
 if(!S.meta)S.meta=clone(META0);
 const META=S.meta;
+/* descrizione breve delle schede di partenza, se non c'è ancora */
+for(const k in META0)if(META[k]&&META[k].desc==null)META[k].desc=META0[k].desc;
 const keys=()=>Object.keys(META).filter(k=>S.protos[k]);
 const active=()=>keys().filter(k=>!META[k].archived);
 /* tacca per esercizio: le sessioni vecchie con tacca unica la passano a ogni esercizio */
@@ -372,7 +374,7 @@ function gate(){
 function home(){
  const rows=active().map(k=>{const p=cur(k),l=sessOf(k)[0];
   return `<button class="tile" data-start="${k}">${icon(k)}
-  <span><b>${esc(META[k].name)}</b><span class="s">${p.rounds} giri · v${p.ver}${l?" · ultima "+esc(fmt(l.date)):""}</span><span class="exl">${p.ex.map(e=>esc(e.name)).join(" · ")}</span></span><span class="play"><svg width="14" height="16" viewBox="0 0 14 16" fill="currentColor"><path d="M1 1.7v12.6a1 1 0 0 0 1.5.86l10.6-6.3a1 1 0 0 0 0-1.72L2.5.84A1 1 0 0 0 1 1.7z"/></svg></span></button>`}).join("");
+  <span><b>${esc(META[k].name)}</b><span class="s">${p.rounds} giri · v${p.ver}${l?" · ultima "+esc(fmt(l.date)):""}</span><span class="exl">${esc(META[k].desc||p.ex.length+" esercizi")}</span></span><span class="play"><svg width="14" height="16" viewBox="0 0 14 16" fill="currentColor"><path d="M1 1.7v12.6a1 1 0 0 0 1.5.86l10.6-6.3a1 1 0 0 0 0-1.72L2.5.84A1 1 0 0 0 1 1.7z"/></svg></span></button>`}).join("");
  const wk=S.sessions.filter(s=>s.date>=ago(6)).length,dr=S.draft;
  const bk=needBackup()?`<div class="banner warn"><span><b>Fai un backup</b><br><span class="s">${S.lastBackup?"L'ultimo è del "+esc(fmt(dstr(new Date(S.lastBackup))))+".":"Non hai ancora mai esportato i dati."} Salvalo in File o iCloud: se perdi i dati del telefono, lo reimporti.</span></span>
   <div class="acts"><button class="gbtn tinted small" style="color:#fff" id="bk-now">Esporta ora</button><button class="gbtn small" id="bk-later">Tra 2 giorni</button></div></div>`:"";
@@ -698,6 +700,7 @@ function editor(){
  <h1>${nw?"Nuova scheda":esc(m.name)}</h1><p class="lead">${nw?"Nome, colore, tipo ed esercizi.":"Se cambi giri o esercizi crei la versione "+nextV+". Nome e colore si cambiano senza nuova versione."}</p>
  <div class="group" style="margin-top:12px">
   <label class="row"><span class="grow">Nome</span><input type="text" class="fld" id="e-name" value="${esc(m.name)}" style="max-width:200px" maxlength="30"></label>
+  <label class="row"><span class="grow">Descrizione</span><input type="text" class="fld" id="e-desc" value="${esc(m.desc||"")}" style="max-width:200px" maxlength="50" placeholder="Es. Trazioni e core"></label>
   <div class="row"><span class="grow">Colore</span><span class="swatches">${COLORS.map(c=>`<button class="swatch" data-col="${c}" style="background:${c}" aria-label="Colore" aria-pressed="${c==m.color}"></button>`).join("")}</span></div>
   ${nw?`<div class="row"><span class="grow">Tipo</span><span class="seg" style="background:var(--fill);margin:0">${[[0,"Circuito"],[1,"Fingerboard"]].map(([v,l])=>`<button data-fbt="${v}" aria-pressed="${!!v==!!fb}">${l}</button>`).join("")}</span></div>`:""}
   <div class="row"><span class="grow">Giri</span><span class="step"><button class="ib" data-rd="-1" aria-label="Meno giri">−</button><b id="e-r">${p.rounds}</b><button class="ib" data-rd="1" aria-label="Più giri">+</button></span></div></div>
@@ -717,8 +720,10 @@ function saveEdit(){
   persist();edit=null;toast("Scheda creata");location.hash="piano";route();return}
  const old=cur(k),strip=x=>JSON.stringify({r:x.rounds,ex:x.ex});
  const metaCh=m.name!=META[k].name||m.color!=META[k].color;
- Object.assign(META[k],{name:m.name,color:m.color,icon:m.icon});
- if(strip(p)==strip(old)){persist();edit=null;toast(metaCh?"Nome e colore aggiornati":"Nessuna modifica");location.hash="piano";route();return}
+ m.desc=(m.desc||"").trim();
+ const metaCh2=m.desc!=(META[k].desc||"");
+ Object.assign(META[k],{name:m.name,color:m.color,icon:m.icon,desc:m.desc});
+ if(strip(p)==strip(old)){persist();edit=null;toast(metaCh||metaCh2?"Nome, colore e descrizione aggiornati":"Nessuna modifica");location.hash="piano";route();return}
  S.protos[k].push({ver:old.ver+1,date:today(),note:edit.note.trim(),rounds:p.rounds,ex:p.ex});
  persist();edit=null;toast("Scheda aggiornata: v"+cur(k).ver);location.hash="piano";route();
 }
@@ -754,7 +759,7 @@ app.addEventListener("click",ev=>{
  else if(D.guide){guideBack=D.guide;view="guida";stopRO();guida();window.scrollTo(0,0)}
  else if(D.gto!=null){const el=document.getElementById("g-"+D.gto);if(el)el.scrollIntoView({behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth",block:"start"})}
  else if(D.hf){hfilt=D.hf;try{localStorage.setItem("diario-filtro",hfilt)}catch(e){}storico()}
- else if(b.id=="n-new"){edit={k:"c"+Date.now().toString(36),isNew:true,m:{name:"",color:COLORS[4],icon:"",fb:false},p:{rounds:3,ex:[{id:"e"+Date.now().toString(36),name:"Nuovo esercizio",u:"rip",t:10,load:0,bw:false,rest:30}]},note:""};view="edit";editor();window.scrollTo(0,0)}
+ else if(b.id=="n-new"){edit={k:"c"+Date.now().toString(36),isNew:true,m:{name:"",desc:"",color:COLORS[4],icon:"",fb:false},p:{rounds:3,ex:[{id:"e"+Date.now().toString(36),name:"Nuovo esercizio",u:"rip",t:10,load:0,bw:false,rest:30}]},note:""};view="edit";editor();window.scrollTo(0,0)}
  else if(D.dup){const k=D.dup,nk="c"+Date.now().toString(36);let nm=META[k].name+" (copia)",j=2;while(keys().some(x=>META[x].name==nm))nm=META[k].name+" (copia "+(j++)+")";
   META[nk]={name:nm,color:META[k].color,icon:nm[0].toUpperCase(),fb:!!META[k].fb};S.protos[nk]=[{ver:1,date:today(),note:"Copia di "+META[k].name+" v"+cur(k).ver,rounds:cur(k).rounds,ex:clone(cur(k).ex)}];persist();piano();toast("Creata "+nm)}
  else if(D.arch){if(!confirm(`Archiviare "${META[D.arch].name}"? Sparisce da Allenati, storico e progressi restano.`))return;if(S.draft&&S.draft.tpl==D.arch){S.draft=null}META[D.arch].archived=true;persist();piano();toast("Scheda archiviata")}
@@ -802,6 +807,7 @@ app.addEventListener("input",ev=>{
  if(view=="edit"&&edit){
   if(i.id=="e-note")edit.note=i.value;
   else if(i.id=="e-name")edit.m.name=i.value;
+  else if(i.id=="e-desc")edit.m.desc=i.value;
   else if(i.dataset.ef){const e=edit.p.ex[+i.dataset.i],f=i.dataset.ef;
    e[f]=f=="name"||f=="u"?i.value:f=="bw"?i.checked:f=="edge"?num(i.value):(num(i.value)===""?0:num(i.value))}
  }
@@ -839,7 +845,7 @@ window.addEventListener("hashchange",route);
    né innerHeight né env(safe-area-inset-bottom) sono affidabili su iOS 26/27. */
 /* Distanza del fondo della barra dal fondo dello schermo, regolabile da Storico → Aspetto */
 const BAR_DEF=60;
-const VERSION="04.12 · 13";
+const VERSION="04.12 · 14";
 let barOff=BAR_DEF;try{const v=parseInt(localStorage.getItem("diario-barra"),10);if(isFinite(v))barOff=v}catch(e){}
 function placeBar(){
  const nav=document.getElementById("tabbar");
